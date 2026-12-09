@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ternary-llm"
+version = "0.1.0"
+description = "A bandwidth-first language model with ternary weights, tied block sharing, bit-index attention and multi-token decoding"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = ["torch>=2.3", "numpy>=1.24"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6"]
+real = ["datasets>=2.19", "tiktoken>=0.7"]
+research = ["jax>=0.4", "pandas>=2"]
+
+[tool.setuptools.packages.find]
+include = ["ternary_llm*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+extend-exclude = ["research"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E731"]
