@@ -30,7 +30,7 @@ pytest -q                                   # 28 tests, about 20 s on 2 CPU core
 python -m ternary_llm.train --preset tiny-ternary-tied --steps 300     # synthetic text, CPU
 ```
 
-The real comparison (FineWeb-Edu, five arms at equal block bytes, needs a GPU): open `notebooks/colab_compare.ipynb` in Colab. If the repository is private, add a GitHub token as the Colab secret `GITHUB_TOKEN`.
+The real comparison (FineWeb-Edu, five arms at equal block bytes, needs a GPU): open `notebooks/colab_compare.ipynb` in Colab, or run `python scripts/colab_compare.py` on any GPU (`--budget-mb 4 --tokens-per-arm 10_000_000` for a short first look; results go to `$BRIDGE_OUTPUTS` or the current folder, written after every arm). On a GPU without native bf16, such as Colab's free T4, training runs in fp16 with a gradient scaler.
 
 ## What is not done
 

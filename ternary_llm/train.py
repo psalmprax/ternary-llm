@@ -1,4 +1,8 @@
-"""Training loop: AdamW, warmup then cosine decay, bf16 autocast on a GPU, periodic held-out loss.
+"""Training loop: AdamW, warmup then cosine decay, mixed precision on a GPU, periodic held-out loss.
+
+On a GPU with native bf16 (compute capability 8 or more: A100, L4, H100) the forward pass runs
+in bf16. Older GPUs (the T4 of Colab's free tier, a V100) run it in fp16 with a gradient
+scaler, since bf16 there is emulated and slow.
 
     python -m ternary_llm.train --preset tiny-ternary-tied --steps 300          # CPU, synthetic text
     python -m ternary_llm.train --preset tiny-fp16 --steps 300 --out run.pt
@@ -42,8 +46,17 @@ def held_out_loss(model: TernaryLM, tokens: torch.Tensor, seq_len: int, batches:
     return sum(losses) / len(losses)
 
 
+def amp_dtype(device: torch.device) -> torch.dtype | None:
+    """The forward pass's number format: bf16 where the GPU has it natively, else fp16; none on a CPU."""
+    if device.type != "cuda":
+        return None
+    major, _minor = torch.cuda.get_device_capability(device)
+    return torch.bfloat16 if major >= 8 else torch.float16
+
+
 def _autocast(device: torch.device) -> Any:
-    return torch.autocast("cuda", dtype=torch.bfloat16) if device.type == "cuda" else nullcontext()
+    dtype = amp_dtype(device)
+    return torch.autocast("cuda", dtype=dtype) if dtype is not None else nullcontext()
 
 
 def learning_rate(step: int, steps: int, peak: float, warmup: int, floor: float = 0.1) -> float:
@@ -67,7 +80,10 @@ def train(cfg: TernaryConfig, train_tokens: torch.Tensor, val_tokens: torch.Tens
     opt = torch.optim.AdamW([{"params": decay, "weight_decay": weight_decay},
                              {"params": keep, "weight_decay": 0.0}], lr=lr, betas=(0.9, 0.95))
     gen = torch.Generator().manual_seed(seed)
-    record: dict[str, Any] = {"config": cfg.to_dict(), "described": describe(cfg), "history": []}
+    dtype = amp_dtype(device)
+    scaler = torch.amp.GradScaler("cuda", enabled=dtype == torch.float16)
+    record: dict[str, Any] = {"config": cfg.to_dict(), "described": describe(cfg), "history": [],
+                              "amp_dtype": str(dtype).replace("torch.", "") if dtype is not None else "float32"}
     start = time.time()
     model.train()
     step = 0
@@ -79,13 +95,15 @@ def train(cfg: TernaryConfig, train_tokens: torch.Tensor, val_tokens: torch.Tens
             _, loss = model(x, y)
         assert loss is not None
         opt.zero_grad(set_to_none=True)
-        loss.backward()
+        scaler.scale(loss).backward()
+        scaler.unscale_(opt)
         torch.nn.utils.clip_grad_norm_(model.parameters(), grad_clip)
-        opt.step()
+        scaler.step(opt)
+        scaler.update()
         last = step == steps - 1 or (time_limit is not None and time.time() - start > time_limit)
         if (step + 1) % eval_every == 0 or last:
             val = held_out_loss(model, val_tokens, seq_len, eval_batches, batch_size, device)
-            entry = {"step": step + 1, "train_loss": float(loss), "val_loss": val,
+            entry = {"step": step + 1, "train_loss": float(loss.detach()), "val_loss": val,
                      "seconds": round(time.time() - start, 1)}
             record["history"].append(entry)
             if log:
